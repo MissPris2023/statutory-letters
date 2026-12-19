@@ -5,6 +5,8 @@ import pathlib
 import urllib.request
 from datetime import datetime, timezone
 from extract import extract
+from defusedxml.ElementTree import fromstring
+from xml.etree.ElementTree import tostring, canonicalize
 
 BASE='https://www.legislation.gov.uk/'
 SOURCES={
@@ -12,6 +14,12 @@ SOURCES={
  'ukpga/2014/6/section/42':'9aa716befc5eed9321cc2dd1040f2067484ce6472536efbaa58132ed03c40c1c',
  'ukpga/2014/6/section/37':'e3c662a9612d5c5dc71f4ab901575377443f011d5c2def4266376a608b2a58e8',
  'uksi/2014/1530':'7f10fc97576b0f1a9070db5b8b57fd18fb4fcf34499032ed435d094500686acf',
+}
+SEMANTIC_BASELINES={
+ 'ukpga/2014/6':'ff426517464a4238f2c30846a3937c83925649f1522951b30b6258ef61d6e527',
+ 'ukpga/2014/6/section/42':'795e42cdcbb726910fcc282a62cf1ebf1b5b12c7ae5a70942a6f2d98b5653fb3',
+ 'ukpga/2014/6/section/37':'8035cfac4f96d984ebef266f8f96c01669af809d85512e8b72837ff5e69f3200',
+ 'uksi/2014/1530':'9c96b2c9c321505a88e81c6aeac7a736f5548e7ac5a12f08b363721a33a2db1f',
 }
 out=pathlib.Path('official-xml')
 out.mkdir(exist_ok=True)
@@ -31,6 +39,8 @@ for path,baseline in SOURCES.items():
             raw=res.read(limit+1)
         if not raw or len(raw)>limit: raise ValueError('Bounded download failed')
         parsed=extract(raw,url)
+        safe_tree=fromstring(raw,forbid_dtd=True,forbid_entities=True,forbid_external=True)
+        canonical_digest=hashlib.sha256(canonicalize(tostring(safe_tree),strip_text=False).encode()).hexdigest()
         if parsed['rawDigest']!=hashlib.sha256(raw).hexdigest():
             raise ValueError('Fingerprint mismatch')
         if parsed.get('approval')!='pending' or parsed.get('status')!='unknown':
@@ -38,6 +48,7 @@ for path,baseline in SOURCES.items():
         (out/(path.replace('/','_')+'.xml')).write_bytes(raw)
         report.update(result='PASS',bytes=len(raw),sha256=parsed['rawDigest'],
           baselineSha256=baseline,sourceChangedSinceBaseline=parsed['rawDigest']!=baseline,
+          canonicalSha256=canonical_digest,semanticChangedSinceBaseline=canonical_digest!=SEMANTIC_BASELINES[path],
           provisionCount=len(parsed.get('provisionIds',[])),
           subsections=parsed.get('subsections',[]),
           unresolvedSubsectionIds=parsed.get('unresolvedSubsectionIds',[]),
