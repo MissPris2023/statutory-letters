@@ -37,13 +37,15 @@ def extract(raw, url):
     unresolved=[]
     for p in section.iter(f'{{{NS}}}P2'):
         n=p.find(f'{{{NS}}}Pnumber')
-        if n is not None and not (n.text or '').strip():
+        number_text=''.join(n.itertext()).strip() if n is not None else ''
+        if n is not None and not number_text:
             ident=p.get('id','')
             if not re.fullmatch(re.escape(unit+'-'+number)+r'-\d+',ident): raise ValueError('subsection')
             unresolved.append(ident)
             continue
-        if n is None or not re.fullmatch(r'\d+',n.text or ''): raise ValueError('subsection')
-        subs.append(n.text)
+        if n is None or not re.fullmatch(r'\d+',number_text): raise ValueError('subsection')
+        if p.get('id')!=unit+'-'+number+'-'+number_text: raise ValueError('subsection identity')
+        subs.append(number_text)
     if len(set(subs))!=len(subs): raise ValueError('duplicate subsection')
     text=' '.join(' '.join(section.itertext()).split())
     if not text: raise ValueError('empty section')
