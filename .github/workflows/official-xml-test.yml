@@ -1,0 +1,69 @@
+name: Official XML compatibility
+on:
+  push:
+    branches: [public-xml-compatibility-test]
+    paths: ['.github/workflows/official-xml-test.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: python -m pip install defusedxml==0.7.1
+      - name: Test official XML identity and provision structure
+        shell: bash
+        run: |
+          python - <<'PY'
+          import urllib.request, hashlib, re, pathlib, json
+          from defusedxml.ElementTree import fromstring
+          NS='http://www.legislation.gov.uk/namespaces/legislation'
+          M='http://www.legislation.gov.uk/namespaces/metadata'
+          D='http://purl.org/dc/elements/1.1/'
+          base='https://www.legislation.gov.uk/'
+          out=pathlib.Path('official-xml')
+          out.mkdir()
+          failures=[]
+          for path in ['ukpga/2014/6','ukpga/2014/6/section/42','ukpga/2014/6/section/37','uksi/2014/1530']:
+              try:
+                  url=base+path
+                  target=url+'/data.xml'
+                  with urllib.request.urlopen(urllib.request.Request(target,headers={'Accept':'application/xml','User-Agent':'Public legislation compatibility test'}),timeout=40) as r:
+                      assert r.status==200 and r.url==target
+                      assert r.headers.get_content_type() in ('application/xml','text/xml')
+                      limit=2000000 if '/section/' in path else 10000000
+                      raw=r.read(limit+1)
+                  assert 0<len(raw)<=limit
+                  (out/(path.replace('/','_')+'.xml')).write_bytes(raw)
+                  root=fromstring(raw,forbid_dtd=True,forbid_entities=True,forbid_external=True)
+                  assert root.tag==f'{{{NS}}}Legislation'
+                  ids=root.findall(f'./{{{M}}}Metadata/{{{D}}}identifier')
+                  assert len(ids)==1 and ids[0].text in (url,'http://www.legislation.gov.uk/'+path), 'identity'
+                  prefix='section' if path.startswith('ukpga') else 'regulation'
+                  provisions=[x for x in root.iter(f'{{{NS}}}P1') if re.fullmatch(prefix+r'-\d+[A-Z]?',x.get('id',''))]
+                  inventory=[x.get('id') for x in provisions]
+                  assert inventory and len(inventory)==len(set(inventory))
+                  unresolved=[]
+                  subs=[]
+                  if '/section/' in path:
+                      target_id='section-'+path.rsplit('/',1)[1]
+                      assert inventory==[target_id]
+                      for p in provisions[0].iter(f'{{{NS}}}P2'):
+                          n=p.findtext(f'{{{NS}}}Pnumber') or ''
+                          if not re.fullmatch(r'\d+',n):
+                              unresolved.append(p.get('id'))
+                          else:
+                              subs.append(n)
+                      assert len(subs)==len(set(subs))
+                  print(json.dumps(dict(path=path,bytes=len(raw),sha256=hashlib.sha256(raw).hexdigest(),inventory=len(inventory),subsections=subs,unresolved=unresolved,approval='pending',result='PASS')))
+              except Exception as e:
+                  failures.append(path)
+                  print(path, 'FAIL', repr(e))
+          assert not failures, failures
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: official-public-legislation-xml
+          path: official-xml/
+          retention-days: 7
