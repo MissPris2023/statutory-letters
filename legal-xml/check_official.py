@@ -7,6 +7,7 @@ import urllib.error
 import time
 from datetime import datetime, timezone
 from extract import extract
+from evidence_gate import evaluate
 from defusedxml.ElementTree import fromstring
 from xml.etree.ElementTree import tostring, canonicalize
 
@@ -57,6 +58,15 @@ for path,baseline in SOURCES.items():
         if parsed.get('approval')!='pending' or parsed.get('status')!='unknown':
             raise ValueError('Illegal approval promotion')
         (out/(path.replace('/','_')+'.xml')).write_bytes(raw)
+        if path=='ukpga/2014/6/section/42':
+            facts=dict(jurisdiction='England',maintainedPlan=True,specifiedProvision=True,notDelivered=True,provisionKind='education',alternativeArrangements=False)
+            for kind in ('education','health'):
+                decision=evaluate(facts|{'provisionKind':kind},raw)
+                assert decision['state']=='awaiting_legal_review' and decision['releaseAllowed'] is False
+                assert decision['evidence']['digest']==parsed['rawDigest']
+            assert evaluate(facts,b'<invalid/>')['state']=='source_unverified'
+            assert evaluate(facts|{'alternativeArrangements':True},raw)['evidence'] is None
+            print('Genuine source applicability gate: 4 scenarios passed; release remains blocked')
         report.update(result='PASS',bytes=len(raw),sha256=parsed['rawDigest'],
           baselineSha256=baseline,sourceChangedSinceBaseline=parsed['rawDigest']!=baseline,
           canonicalSha256=canonical_digest,semanticChangedSinceBaseline=canonical_digest!=SEMANTIC_BASELINES[path],
