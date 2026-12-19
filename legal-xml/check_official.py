@@ -3,6 +3,8 @@ import hashlib
 import json
 import pathlib
 import urllib.request
+import urllib.error
+import time
 from datetime import datetime, timezone
 from extract import extract
 from defusedxml.ElementTree import fromstring
@@ -31,12 +33,21 @@ for path,baseline in SOURCES.items():
     try:
         limit=2_000_000 if '/section/' in path else 10_000_000
         req=urllib.request.Request(url+'/data.xml',headers={'User-Agent':'StatutoryLetters-public-XML-verification/1.0','Accept':'application/xml'})
-        with urllib.request.urlopen(req,timeout=40) as res:
-            if res.status!=200 or res.url!=url+'/data.xml':
-                raise ValueError('Unexpected status or redirect')
-            if res.headers.get_content_type() not in ('application/xml','text/xml'):
-                raise ValueError('Unexpected content type')
-            raw=res.read(limit+1)
+        for attempt in range(3):
+            try:
+                with urllib.request.urlopen(req,timeout=30) as res:
+                    if res.status!=200 or res.url!=url+'/data.xml':
+                        raise ValueError('Unexpected status or redirect')
+                    if res.headers.get_content_type() not in ('application/xml','text/xml'):
+                        raise ValueError('Unexpected content type')
+                    raw=res.read(limit+1)
+                break
+            except (TimeoutError, urllib.error.URLError) as exc:
+                if isinstance(exc, urllib.error.HTTPError) and exc.code not in (429,500,502,503,504):
+                    raise
+                if attempt==2: raise
+                print('Transient download failure; retrying',path,'attempt',attempt+2,str(exc))
+                time.sleep(1+attempt)
         if not raw or len(raw)>limit: raise ValueError('Bounded download failed')
         parsed=extract(raw,url)
         safe_tree=fromstring(raw,forbid_dtd=True,forbid_entities=True,forbid_external=True)
